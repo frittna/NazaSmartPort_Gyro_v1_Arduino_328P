@@ -3,7 +3,7 @@
 
 - -> runterscrollen für detusch - scroll down for german <--
 
-- Integrates all GPS data and compass heading from the DJI Naza-M V1/V2 into the native FrSky SmartPort (S.Port) telemetry data channel.
+- Integrates all GPS data and compass heading from the DJI Naza-M V1/V2 serial gps (not the can bus) into the native FrSky SmartPort (S.Port) telemetry data channel.
 - Uses the NazaDecoder library https://github.com/dalmirdasilva/ArduinoNazaDecoder and the FrSkySportTelemetry library https://github.com/marhar/FrSkySportTelemetry.
 - **Automatically discovered sensors:** Latitude, Longitude, Altitude, Speed, Heading, Timestamp, Satellites\*, FixType\*  
 *\*Note: Satellite count and GPS Fix Type are not natively supported in the standard FrSky GPS packet. They are transmitted using auxiliary values via the standard RPM sensor slot (which also contains T1+T2). The RPM sensor itself can be deleted later. Simply rename T1+T2 to "Sats" and "GFix" in your transmitter.*
