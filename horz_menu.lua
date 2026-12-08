@@ -1,15 +1,7 @@
--- horz_menu.lua: Menu, Calibration and Config-Editor for horz.lua
--- Loaded by horz.lua via loadScript() only upon a long press of the MENU button and
--- discarded when exiting. Located in the same folder as horz.lua and horz_cfg.lua.
--- run(event, cfg) returns nil (menu active), "save" (saved) or "exit" (back).
-
--- DEUTSCH:
 -- horz_menu.lua: Menue, Kalibrierung und Config-Editor fuer horz.lua
 -- Wird von horz.lua erst bei langem MENU-Druck per loadScript() geladen und beim
--- Verlassen wieder verworfen. Liegt im selben Ordner wie horz.lua und horz_cfg.lua.
+-- Verlassen wieder verworfen. Liegt im selben Ordner wie die anderen horz-Skripte.
 -- run(event, cfg) liefert nil (Menue aktiv), "save" (gespeichert) oder "exit" (zurueck).
-
---SKRIPT--
 
 local SLOT_NAME_MAX, SLOT_NAME_VISIBLE = 4, 4
 local MM_LIMIT = 1000000
@@ -22,6 +14,7 @@ local editField, editCharIdx, menuOpenTime = 0, 1, 0
 local mmEditSlot, mmRow = nil, 1
 local calibrationStep, calibrationLevel = 0, nil
 local calibrationMessage, axisMessage = "", ""
+local remote
 local axisEditing = false
 local trim, textSlice, textCharacters, joinCharacters, padStr, allowedCharList
 
@@ -474,8 +467,30 @@ local function calibrate(event)
         local axis = ({ "X", "Y", "Z" })[index]
         cfg.downAxis = axis .. ((values[index] >= 0) and "+" or "-")
         calibrationLevel = { down = index, magnitude = magnitude }
-        calibrationStep = 2
-        calibrationMessage = "Level set"
+        calibrationStep = 3
+        calibrationMessage = ""
+    elseif calibrationStep == 3 and event == EVT_ENTER_BREAK then
+        C = nil
+        trim, textSlice, textCharacters, joinCharacters, padStr, allowedCharList =
+            nil, nil, nil, nil, nil, nil
+        collectgarbage()
+        local chunk = loadScript(cfg.dir .. "horz_remote")
+        if not chunk then
+            calibrationStep, calibrationMessage = 5, "MCU load failed"
+            return
+        end
+        remote = chunk()
+        calibrationStep, calibrationMessage = 4, "Keep still..."
+    elseif calibrationStep == 4 then
+        local result = remote()
+        if result then
+            remote = nil
+            collectgarbage()
+            calibrationStep = (result == "MCU saved") and 2 or 5
+            calibrationMessage = result
+        end
+    elseif calibrationStep == 5 and event == EVT_ENTER_BREAK then
+        calibrationStep, calibrationMessage = 3, ""
     elseif calibrationStep == 2 and (event == EVT_ENTER_BREAK) then
         local remain = {}
         for i = 1, 3 do if i ~= calibrationLevel.down then remain[#remain + 1] = i end end
@@ -550,11 +565,21 @@ local function drawMenu(event)
     lcd.drawText(1, 1, heading, INVERS + SMLSIZE)
     if calibrationStep > 0 then
         local values = vectorValues()
-        lcd.drawText(1, 13, calibrationStep == 1 and "hold Model straigt" or "turn nose down", 0)
-        lcd.drawText(1, 24, string.format("X:%.1f Y:%.1f Z:%.1f",
-            tonumber(values[1]) or 0, tonumber(values[2]) or 0, tonumber(values[3]) or 0), SMLSIZE)
-        lcd.drawText(1, 36, calibrationMessage, INVERS)
-        lcd.drawText(1, 50, "ENTER: measure EXIT: end", SMLSIZE)
+        if calibrationStep == 1 or calibrationStep == 2 then
+            lcd.drawText(1, 13, calibrationStep == 1 and "hold Model straight" or "turn nose down", 0)
+            lcd.drawText(1, 24, string.format("X:%.1f Y:%.1f Z:%.1f",
+                tonumber(values[1]) or 0, tonumber(values[2]) or 0, tonumber(values[3]) or 0), SMLSIZE)
+            lcd.drawText(1, 36, calibrationMessage, INVERS)
+            lcd.drawText(1, 50, "ENTER: measure EXIT: end", SMLSIZE)
+        elseif calibrationStep == 3 then
+            lcd.drawText(1, 13, "Level MCU too?", 0)
+            lcd.drawText(1, 25, "Keep model still", SMLSIZE)
+            lcd.drawText(1, 50, "ENTER: yes EXIT: skip", SMLSIZE)
+        else
+            lcd.drawText(1, 13, "MCU calibration", 0)
+            lcd.drawText(1, 29, calibrationMessage, INVERS)
+            if calibrationStep == 5 then lcd.drawText(1, 50, "ENTER: retry EXIT: skip", SMLSIZE) end
+        end
         return
     end
     if menuPage == 1 then
@@ -681,12 +706,10 @@ local function drawMenu(event)
             local selected = i == selectedRow
             lcd.drawText(1, y, (selected and "> " or "  ") .. rows[i], selected and INVERS or 0)
         end
-        if selectedRow ~= 5 then
-            if calibrationMessage ~= "" then
-                lcd.drawText(9, 56, calibrationMessage, SMLSIZE)
-            elseif axisMessage ~= "" then
-                lcd.drawText(1, 50, axisMessage, SMLSIZE)
-            end
+        if calibrationMessage ~= "" then
+            lcd.drawText(9, 50, calibrationMessage, SMLSIZE)
+        elseif selectedRow ~= 5 and axisMessage ~= "" then
+            lcd.drawText(1, 50, axisMessage, SMLSIZE)
         end
     end
     if menuPage ~= 1 then
@@ -699,7 +722,7 @@ end
 
 local function run(event, cfgTable)
     cfg = cfgTable
-    if not C then
+    if not C and calibrationStep ~= 4 then
         local chunk = loadScript(cfgTable.dir .. "horz_cfg")
         if not chunk then return "exit" end
         C = chunk()
@@ -714,7 +737,9 @@ local function run(event, cfgTable)
         menuOpenTime = getTime()
     end
     if calibrationStep > 0 then
-        if event == EVT_EXIT_BREAK then
+        if event == EVT_EXIT_BREAK and (calibrationStep == 3 or calibrationStep == 5) then
+            calibrationStep, calibrationMessage = 2, "MCU skipped"
+        elseif event == EVT_EXIT_BREAK and calibrationStep ~= 4 then
             calibrationStep = 0
             calibrationLevel = nil
             calibrationMessage = "Calib. aborted"

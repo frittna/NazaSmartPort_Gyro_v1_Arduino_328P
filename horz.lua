@@ -1,25 +1,27 @@
 -- ======================================================================================================================
--- LUA: Horizon & Telemetry Sensor Display for FrSky Sensors (QX7 - EdgeTX 2.10/2.11 BW Display) -- @frittna Oct 10, 2026 
+-- LUA: Horizon & Telemetry Sensor Display for FrSky Sensors (QX7 - EdgeTX 2.10/2.11 BW Display) -- @frittna Oct 10, 2026
 -- ======================================================================================================================
 --> This LUA script was created during the project: github.com/frittna/NazaDecoder-S.Port-Telemetrie-Bridge-MPU
---> Files (all three must be placed in the same directory under /SCRIPTS/TELEMETRY/ on your transmitter):
+--> Files (all four must be placed in the same directory under /SCRIPTS/TELEMETRY/ on your transmitter):
 -->   horz.lua       Main view (this is the actual telemetry script, select only this one in your screen setup)
 -->   horz_menu.lua  Menu/Calibration/Config-Editor (loaded only upon a long press of the MENU button)
 -->   horz_cfg.lua   Config load/save + Sensor catalog (loaded dynamically and briefly when needed)
+-->   horz_remote.lua Optional MPU remote calibration (loaded only while needed)
 --> The auxiliary files have names longer than 6 characters and are loaded via loadScript() using their full
---> path. If they appear in your telemetry script selection menu: adjust the path in DIR and move both
+--> path. If they appear in your telemetry script selection menu: adjust the path in DIR and move the
 --> auxiliary files into a subfolder (e.g., /SCRIPTS/TELEMETRY/horz/).
 
 --DEUTSCH:
 -- LUA: Horizont & Telemetrie Sensor Display for FrSky Sensoren (QX7 - EdgeTX 2.10/2.11 BW Display) -- @frittna 10.Okt.2026
 --> Das LUA Script ist entstanden beim Projekt github.com/frittna/NazaDecoder-S.Port-Telemetrie-Bridge-MPU
---> Dateien (alle drei im selben Ordner /SCRIPTS/TELEMETRY/ auf dem Sender):
+--> Dateien (alle vier im selben Ordner /SCRIPTS/TELEMETRY/ auf dem Sender):
 -->   horz.lua       Hauptansicht (das ist das Telemetry-Script, nur dieses im Screen-Setup waehlen)
 -->   horz_menu.lua  Menue/Kalibrierung/Config-Editor, wird erst bei langem MENU-Druck geladen
 -->   horz_cfg.lua   Config laden/speichern + Sensor-Katalog, wird nur kurz geladen
+-->   horz_remote.lua Optionale MPU-Fernkalibrierung, wird nur bei Bedarf geladen
 --> Die Nebendateien haben mehr als 6 Zeichen im Namen und werden per loadScript() mit vollem
 --> Pfad geladen. Falls sie in der Telemetry-Script-Auswahl auftauchen: Pfad in DIR anpassen und
---> beide in einen Unterordner legen (z.B. /SCRIPTS/TELEMETRY/horz/).
+--> die Nebendateien in einen Unterordner legen (z.B. /SCRIPTS/TELEMETRY/horz/).
 
 --SKRIPT--
 
@@ -61,7 +63,7 @@ local cfg = {
     configSaveFailed = false, configLoadWarning = false
 }
 local sMin, sMax = cfg.sMin, cfg.sMax
-local menu, menuFailUntil = nil, 0
+local menu, menuLoadError = nil, nil
 local ready, dirty = false, false
 local memInit, memPeak = 0, 0
 
@@ -193,7 +195,7 @@ local function vectorValues()
 end
 
 local function init()
-    menu, menuFailUntil, ready, dirty = nil, 0, false, false
+    menu, menuLoadError, ready, dirty = nil, nil, false, false
     sessionMin, sessionMax, sessionSource = {}, {}, {}
     sparkBuf, sparkCount, sparkHead, sparkLast, sparkSlot, sparkSrc, sparkInterval =
         {}, 0, 0, 0, 0, nil, 0
@@ -667,13 +669,29 @@ local function run(event)
         lcd.drawText(1, 1, "horz_cfg.lua?", SMLSIZE + INVERS)
         return 0
     end
+    if menuLoadError and event == EVT_EXIT_BREAK then
+        menuLoadError = nil
+        return 0
+    end
     if event == EVT_MENU_LONG and not menu then
-        local chunk = loadScript(DIR .. "horz_menu")
+        collectgarbage()
+        local chunk, errorMessage = loadScript(DIR .. "horz_menu")
         if chunk then
+            menuLoadError = nil
             menu = chunk()
         else
-            menuFailUntil = getTime() + 200
+            menuLoadError = errorMessage or "No error details"
         end
+    end
+    if menuLoadError then
+        local message = string.gsub(menuLoadError, "/SCRIPTS/TELEMETRY/", "")
+        if #message > 72 then message = string.sub(message, -72) end
+        lcd.drawText(1, 1, "MENU LOAD ERROR", INVERS + SMLSIZE)
+        for i = 0, 2 do
+            lcd.drawText(1, 13 + i * 10, string.sub(message, i * 24 + 1, i * 24 + 24), SMLSIZE)
+        end
+        lcd.drawText(1, 53, "EXIT: close", SMLSIZE)
+        return 0
     end
     if menu then
         local status = menu.run(event, cfg)
@@ -818,7 +836,7 @@ local function run(event)
         if x >= cx - sizeW and x <= cx + sizeW then
             lcd.drawLine(x, yBottom - 2, x, yBottom, SOLID, FORCE)
             if normalized % 45 == 0 then
-                lcd.drawText(x - ((#headingLabels[normalized] == 2) and 4 or 2),
+                lcd.drawText(x - ((#headingLabels[normalized]  == 2) and 4 or 2),
                     yBottom - 6, headingLabels[normalized], SMLSIZE)
             end
         end
@@ -842,13 +860,6 @@ local function run(event)
         lcd.drawText(42, 0, "SAVE FAILED", SMLSIZE + INVERS)
     elseif cfg.configLoadWarning then
         lcd.drawText(52, 0, "OLD CFG", SMLSIZE + INVERS)
-    end
-    if menuFailUntil > 0 then
-        if getTime() < menuFailUntil then
-            lcd.drawText(1, 58, "horz_menu.lua?", SMLSIZE + INVERS)
-        else
-            menuFailUntil = 0
-        end
     end
     if DEBUG_MEM then
         local used = collectgarbage("count")
