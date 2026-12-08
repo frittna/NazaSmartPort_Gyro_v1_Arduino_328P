@@ -1,5 +1,5 @@
 ## Naza-M V1/V2 to FrSky SmartPort Telemetry Bridge - Arduino + EDGE-TX LUA SCRIPT
-- **Project Site:** https://github.com/frittna/NazaDecoder-S.Port-Telemetrie-Bridge-MPU @ Oct 10, 2026
+- **Project Site:** https://github.com/frittna/NazaDecoder-S.Port-Telemetrie-Bridge-MPU @ Dec. 08, 2026
 
 - -> runterscrollen für detusch - scroll down for german <--
 
@@ -24,6 +24,7 @@ In my configuration:
 - You must create a simple tap-off connection for TX and GND directly from the GPS cable. Alternatively, you can desolder unused pins/connectors to build a clean passthrough adapter.
 - **OPTIONAL:** For peace of mind, I added a 3.3V to 5V logic level converter for the serial GPS TX signal (3.3V) leading to the Arduino RX (5V). This utilizes a small 3.3V fixed regulator and a level shifter (LV1 to GPS TX, HV1 to Arduino RX).
 - **OPTIONAL:** MPU-6000 sensor connection via I²C. This layout integrates directly with my `horz.lua` script. See the LUA script configuration guide below.
+- **MPU mounting trim:** The optional Lua command below stores the sensor's level position in Arduino EEPROM. If no valid saved calibration exists, the sketch uses `MPU_LEVEL_PITCH_DEG` and `MPU_LEVEL_ROLL_DEG` (both initially zero), before the S.Port axis mapping. A valid EEPROM calibration takes precedence over these constants, including after reflashing unless the EEPROM is erased. Startup still calibrates gyro bias; it does not automatically level the model.
 
 ### Arduino Programming (Atmega328P)
 - **Arduino IDE Settings:** Tools -> Board -> "Arduino Pro or Mini" -> Processor: 16MHz 5V -> Programmer -> STK 500 dev -> Sketch -> Upload Using Programmer (`Ctrl+Shift+U`).
@@ -38,7 +39,7 @@ In my configuration:
 *Designed for SmartPort Transmitters running EdgeTX @ 2.11.7 or compatible (e.g., Taranis QX7)*
 
 #### Installation
-1. Copy all three files (`horz.lua`, `horz_menu.lua`, and `horz_cfg.lua`) into the same folder on your transmitter SD card: `/SCRIPTS/TELEMETRY/`.
+1. Copy all four files (`horz.lua`, `horz_menu.lua`, `horz_cfg.lua`, and `horz_remote.lua`) into the same folder on your transmitter SD card: `/SCRIPTS/TELEMETRY/`. The remote module is loaded only during optional Arduino calibration.
 2. In your telemetry screen setup page, select only `horz.lua` as the active telemetry script.
 
 #### CONFIG MENU
@@ -65,6 +66,18 @@ In my configuration:
   - `ANGLES`: Uses standard receiver-calculated angle telemetry (typically `Ptch`/`Roll`).
   - `VECTOR`: Uses normalized accelerometer telemetry (`AccX/Y/Z`). In vector mode, the `fwd`, `side`, and `down` orientations and signs are manually adjustable.
 - `Calibrate`: Automatically zeroes out the current orientation offset, provided the correct attitude input type is active.
+- **Optional Arduino MPU leveling:** With the updated bridge and all four Lua files installed, use VECTOR mode and working `AccX/Y/Z` telemetry. Wait at least 30 seconds after powering the Arduino for the MPU warmup and gyro bias measurement. Put the model level and still, select `Calibrate`, and press ENTER at `hold Model straight`. At `Level MCU too?`, ENTER starts the Arduino calibration; EXIT skips it and continues the normal axis setup for other sensors. Keep the model still until `MCU saved`, then follow `turn nose down` and press ENTER to finish the Lua axis setup.
+- The Arduino checks approximately 25 samples over one second for movement and stores the result in two checksummed EEPROM slots. It uses EEPROM addresses 0–63 for legacy level, accelerometer and accelerometer-dependent level records; check these addresses before using other EEPROM data. Keep the model still during startup as well, so the gyro bias is measured correctly. The previous valid slot is retained until the new one is verified. `Gyro moving` indicates a rotation above the threshold, `Acc unstable` an acceleration change, and `Acc ...g` an implausible acceleration magnitude (the instantaneous reading is rounded to 0.02g). Older firmware may report `Acc not 1g` instead. ENTER offers a retry and EXIT skips the MCU step.
+- The command uses S.Port physical ID 27 (Lua index 26, wire byte `0xBA`) and application ID `0x50FE`; reserve this ID and check all connected sensors for conflicts. The acknowledgement uses the existing Acc physical ID 28 (Lua index 27). `sportTelemetryPush` only queues a request: `MCU saved` is shown only after a matching Arduino acknowledgement. `No confirmation` does **not** prove that nothing was saved: the request or its reply may have been lost. Verify the level indication and retry with the model still if needed.
+- The downlink, receiver forwarding, SoftwareSerial timing and coexistence with other devices depend on the hardware and firmware; they have not been verified on the QX7/Archer RS setup. Test on the ground with propellers removed before use. Other Lua scripts using the same S.Port receive queue or application ID may interfere.
+- If the menu cannot be loaded, the main script displays the `loadScript` error until EXIT; a long MENU press retries loading.
+
+#### MPU diagnostic and optional sensor calibration
+- With the matching bridge firmware installed, copy `accdiag.lua` to `/SCRIPTS/TOOLS/` and run it from the radio's Tools menu. The six measurements alone do not calibrate or write EEPROM. The optional save below requires two explicit ENTER presses; EXIT without saving leaves calibration unchanged. It uses S.Port command IDs `0x50FD` and `0x50FC` and response IDs `0x50F7`–`0x50FB` on the existing Acc sensor.
+- Remove propellers, keep the model still during startup and wait at least 30 seconds. For each indicated position, hold it steady and press ENTER. The Arduino averages 25 raw readings over about one second and checks for movement; wait for the next prompt before rotating. Retry the same position if movement or a timeout is reported.
+- Order: N normal, I upside down, D nose down, U nose up, L left side down, R right side down. Approximate 90-degree turns are sufficient for diagnosis; avoid supporting the model by its propeller shafts.
+- After all six rows are shown, photograph them if desired. Values are signed sensor-axis readings, scaled assuming the configured ±2g range, at approximately 0.001g resolution. They are not the normalized AccX/Y/Z telemetry. This does not establish a safe-to-fly condition.
+- To calibrate the sensor using these six positions, press ENTER at `ENTER: CONFIRM`, then ENTER again at `SAVE? ENTER / EXIT`. EXIT at the confirmation cancels. The Arduino checks the six measurements, calculates per-axis offset and scale, and saves them in two checksummed EEPROM slots. Approximate axis alignment limits accuracy; repeat carefully if readings are inconsistent. `SAVED: RELEVEL` confirms saving: **the previous level calibration is no longer applied**, so perform the Lua `Level MCU too?` step again with the model level before use. If `SAVE UNCONFIRMED` appears, a lost acknowledgement means the new calibration may already be saved; do not assume failure. After any sensor recalibration, recheck and redo level calibration.
 - *Insight:* A stabilized FrSky receiver generally outputs pre-calculated `Angles`. Separate MPU modules or flight controllers typically output raw or semi-processed gravity `Vectors` (spatial paths where absolute gravity shifts influence the angles). It appears FrSky blends these values internally using their `AccZ` data stream.
 
 #### HORIZON BOX
@@ -147,6 +160,7 @@ RPM selbst kann später gelöscht werden. T1+T2 einfach in "Sats" und GFix" umbe
 - OPTIONAL: ich habe mir sicherheitshalber einen 3.3V->5V Pegelwandler für das serielle GPS-TX-Signal(3.3V) zum Arduino(5V) eingebaut. Also 3.3V aus kleinem Fix-Regler und 5V in den Levelshifter, mit LV1 zu GPS(TX) und HV1 zu Arduino RX.
 - #########
 - OPTIONAL: MPU-6000-Senor Anschluß per I²C -> dazu passt auch mein LUA Skript `horz.lua` -> Siehe Anleitung weiter unten im Text..
+- MPU-Montagekorrektur: Der optionale Lua-Befehl unten speichert die waagerechte Sensorlage im Arduino-EEPROM. Ohne gültige gespeicherte Kalibrierung gelten `MPU_LEVEL_PITCH_DEG` und `MPU_LEVEL_ROLL_DEG` im Sketch (zunächst null), vor der S.Port-Achszuordnung. Ein gültiger EEPROM-Wert hat Vorrang, auch nach erneutem Flashen, sofern das EEPROM nicht gelöscht wird. Beim Start wird weiterhin der Gyro-Nullpunkt kalibriert; das Modell wird dabei nicht automatisch waagerecht gesetzt.
 - #########
 
 ### Programmierung des Ardiono bei Atmega328P
@@ -160,7 +174,7 @@ RPM selbst kann später gelöscht werden. T1+T2 einfach in "Sats" und GFix" umbe
 
 ---------------------------
 ### LUA Script Anleitung - Lageanzeige und Telemetie Display Skript - für SmartPort Sender wie Taranis QX9 EdgeTX @ 2.11.7 (und kompatible)
-- Dateien / Installation: Alle drei Dateien `horz.lua`, `horz_menu.lua` und `horz_cfg.lua` in denselben Ordner `/SCRIPTS/TELEMETRY/` auf den Sender kopieren.
+- Dateien / Installation: Alle vier Dateien `horz.lua`, `horz_menu.lua`, `horz_cfg.lua` und `horz_remote.lua` in denselben Ordner `/SCRIPTS/TELEMETRY/` auf den Sender kopieren. Das Fernkalibrierungsmodul wird nur bei Bedarf geladen.
 - Im Screen-Setup wird nur `horz.lua` als Telemetrie-Skript ausgewählt.
 
 ### CONFIG MENU
@@ -186,6 +200,18 @@ RPM selbst kann später gelöscht werden. T1+T2 einfach in "Sats" und GFix" umbe
 ### AXIS MENU
 - Hier wählt man unter anderem die Art der Lagedaten - `ATTITUDE:` ANGLES (Empfängerwerte meist `Ptch`/`Roll`) oder `VECTOR` (normierte `AccX/Y/Z`). Im Vektormodus sind `fwd`, `side` und `down` samt Vorzeichen einstellbar.
 -  `Calibrate` setzt die Ausrichtung automatisch wenn die Eingabeart die richtige gewählt wurde.
+- **Optionale Arduino-MPU-Nivellierung:** Aktualisierte Bridge und alle vier Lua-Dateien verwenden, VECTOR-Modus wählen und funktionierende `AccX/Y/Z`-Telemetrie sicherstellen. Nach dem Einschalten mindestens 30 Sekunden für MPU-Aufwärmung und Gyro-Nullpunkt warten. Das Modell waagerecht und ruhig aufstellen, `Calibrate` wählen und bei `hold Model straight` ENTER drücken. Bei `Level MCU too?` startet ENTER die Arduino-Kalibrierung; EXIT überspringt sie und führt die normale Achszuordnung für andere Sensoren fort. Bis `MCU saved` ruhig halten, danach bei `turn nose down` die Nase nach unten neigen und mit ENTER die Lua-Achszuordnung abschließen.
+- Der Arduino prüft etwa 25 Messungen über eine Sekunde auf Bewegung und speichert das Ergebnis in zwei prüfsummengeschützten EEPROM-Slots. Für alte Waagerecht-, Sensor- und sensorkalibrierungsabhängige Waagerecht-Daten werden EEPROM-Adressen 0–63 verwendet; vor gemeinsamer Verwendung mit anderen Daten prüfen. Auch beim Einschalten ruhig halten, damit die Gyro-Nullpunkte korrekt gemessen werden. Der vorherige gültige Slot bleibt erhalten, bis der neue überprüft ist. `Gyro moving` meldet eine Drehung über dem Grenzwert, `Acc unstable` eine Beschleunigungsänderung und `Acc ...g` einen unplausiblen Beschleunigungsbetrag (Momentanwert auf 0,02g gerundet). Ältere Firmware kann stattdessen `Acc not 1g` melden. ENTER bietet einen neuen Versuch, EXIT überspringt den MCU-Schritt.
+- Der Befehl nutzt S.Port-Sensor-ID 27 (Lua-Index 26, Busbyte `0xBA`) und Daten-ID `0x50FE`: ID 27 reservieren und alle angeschlossenen Sensoren auf Konflikte prüfen. Die Bestätigung kommt über die vorhandene Acc-ID 28 (Lua-Index 27). `sportTelemetryPush` stellt nur die Anfrage in die Warteschlange: `MCU saved` erscheint erst nach passender Arduino-Bestätigung. `No confirmation` bedeutet **nicht**, dass sicher nichts gespeichert wurde: Anfrage oder Antwort können verloren gegangen sein. Lageanzeige prüfen und bei Bedarf mit ruhig stehendem Modell erneut versuchen.
+- Downlink, Weiterleitung durch den Empfänger, SoftwareSerial-Timing und Zusammenspiel mit anderen Geräten hängen von Hardware und Firmware ab und sind mit QX7/Archer RS noch nicht verifiziert. Vor der Verwendung am Boden ohne Propeller testen. Andere Lua-Skripte, die dieselbe S.Port-Empfangswarteschlange oder Daten-ID nutzen, können stören.
+- Kann das Menü nicht geladen werden, zeigt das Hauptskript den `loadScript`-Fehler bis zum Drücken von EXIT an; ein langer MENU-Druck versucht das Laden erneut.
+
+#### MPU-Diagnose und optionale Sensorkalibrierung
+- Bei passender Bridge-Firmware `accdiag.lua` nach `/SCRIPTS/TOOLS/` auf die Sender-SD kopieren und im Tools-Menü des Senders starten. Die sechs Messungen allein kalibrieren nicht und schreiben nicht ins EEPROM. Die optionale Speicherung unten erfordert zweimal ausdrücklich ENTER; EXIT ohne Speicherung lässt die Kalibrierung unverändert. Genutzt werden S.Port-Befehls-IDs `0x50FD` und `0x50FC` und Antwort-IDs `0x50F7`–`0x50FB` auf dem vorhandenen Acc-Sensor.
+- Propeller abnehmen, das Modell beim Einschalten ruhig halten und mindestens 30 Sekunden warten. Für jede angezeigte Lage das Modell ruhig halten und ENTER drücken. Der Arduino mittelt 25 Rohmessungen über etwa eine Sekunde und prüft auf Bewegung; erst bei der nächsten Aufforderung weiterdrehen. Bei Bewegung oder Zeitüberschreitung dieselbe Lage erneut messen.
+- Reihenfolge: N normal, I kopfüber, D Nase runter, U Nase rauf, L linke Seite unten, R rechte Seite unten. Für die Diagnose reichen ungefähr 90 Grad; das Modell nicht an den Propellerwellen abstützen.
+- Nach Anzeige aller sechs Zeilen können sie fotografiert werden. Die Werte sind vorzeichenbehaftete Sensorachsen, unter Annahme des eingestellten ±2g-Bereichs skaliert, mit etwa 0,001g Auflösung. Es sind nicht die normalisierten AccX/Y/Z-Telemetriewerte. Der Test stellt keine Flugfreigabe dar.
+- Für die Sensorkalibrierung mit diesen sechs Lagen bei `ENTER: CONFIRM` ENTER und bei `SAVE? ENTER / EXIT` nochmals ENTER drücken. EXIT bei der Bestätigung bricht ab. Der Arduino prüft die sechs Messungen, berechnet Nullpunkt und Skalierung je Achse und speichert diese in zwei prüfsummengeschützten EEPROM-Slots. Ungenaue Ausrichtung begrenzt die Genauigkeit; bei unplausiblen Werten sorgfältig wiederholen. `SAVED: RELEVEL` bestätigt die Speicherung: **Die bisherige Waagerecht-Kalibrierung wird nicht mehr angewendet**; vor der Verwendung den Lua-Schritt `Level MCU too?` bei waagerechtem Modell neu durchführen. Bei `SAVE UNCONFIRMED` kann die Bestätigung verloren gegangen sein und bereits gespeichert worden sein. Deshalb nach jeder Sensorkalibrierung die Waagerecht-Kalibrierung prüfen und neu durchführen.
 -  Ein Frsky Gyro-Empänger liefert mir zb. Angles, der MPU und andere Lagesensoren / FlightController vermutlich auch meist Vektoren, also die Richtungen im Raum und keine Winklel wo die Schwerkraft nicht mitbestimmt.
   (Frsky diese das aber mit ihrer AccZ trotzdem kombiniert meiner Vermutung nach)
 
